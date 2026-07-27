@@ -118,7 +118,7 @@ export default function Onramp() {
                       Use this card to test the payment process:
                     </p>
                     <p className="text-sm font-semibold filter-green text-center">
-                      4000 0200 0000 0000
+                      4242 4242 4242 4242
                     </p>
                   </div>
                   <hr className="mt-4 mb-4" />
