@@ -4,6 +4,8 @@ import {
   CrossmintProvider,
   CrossmintEmbeddedCheckout,
   CrossmintCheckoutProvider,
+  CrossmintIdentityVerification,
+  getIdentityVerificationCredentials,
   useCrossmintCheckout,
 } from "@crossmint/client-sdk-react-ui";
 import OnrampDeposit from "@/components/onramp-deposit";
@@ -14,10 +16,16 @@ import UserTypeSelector from "@/components/user-type-selector";
 import { Keypair } from "@solana/web3.js";
 import {
   CROSSMINT_CLIENT_API_KEY,
+  CROSSMINT_IFRAME_BASE_URL,
   RETURNING_USER_EMAIL,
   RETURNING_USER_RECIPIENT_WALLET,
   DEFAULT_AMOUNT,
 } from "@/lib/config";
+
+// "merchant" hands the identity verification step to this app instead of letting checkout
+// render it. See the "Owning the identity verification step" section of the README.
+const KYC_MODE: "default" | "merchant" =
+  (process.env.NEXT_PUBLIC_KYC_MODE as "default" | "merchant") ?? "default";
 
 function CheckoutWithListener({
   orderId,
@@ -33,6 +41,15 @@ function CheckoutWithListener({
   const { order } = useCrossmintCheckout();
   const onCompletedRef = useRef(onCompleted);
   onCompletedRef.current = onCompleted;
+
+  // The credentials ride on the order that checkout already broadcasts, so there is nothing to
+  // subscribe to and no state to hold. Read straight from the order rather than memoised: the
+  // verification iframe derives its src from the credential values, so the fresh-but-equal object
+  // each poll produces does not reload it.
+  const credentials =
+    KYC_MODE === "merchant"
+      ? getIdentityVerificationCredentials(order)
+      : undefined;
 
   useEffect(() => {
     if (order?.phase === "completed") {
@@ -53,7 +70,23 @@ function CheckoutWithListener({
           fiat: { enabled: true },
           defaultMethod: "fiat",
         }}
+        {...(KYC_MODE === "merchant"
+          ? { identityVerificationHandling: "external" as const }
+          : {})}
       />
+      {credentials != null && (
+        <div data-testid="merchant-kyc-slot" className="mt-4 border-2 border-dashed border-blue-400 p-2">
+          <p className="text-xs mb-2">
+            Rendered by this app, not by checkout
+          </p>
+          <CrossmintIdentityVerification
+            credentials={credentials}
+            onReady={() => console.log("[onramp] identity verification ready")}
+            onComplete={({ status }) => console.log("[onramp] identity verification complete", status)}
+            onError={({ message }) => console.error("[onramp] identity verification error", message)}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -122,7 +155,7 @@ export default function Onramp() {
                     </p>
                   </div>
                   <hr className="mt-4 mb-4" />
-                  <CrossmintProvider apiKey={CROSSMINT_CLIENT_API_KEY}>
+                  <CrossmintProvider apiKey={CROSSMINT_CLIENT_API_KEY} overrideBaseUrl={CROSSMINT_IFRAME_BASE_URL}>
                     <CrossmintCheckoutProvider>
                       <CheckoutWithListener
                         orderId={orderId}

@@ -8,6 +8,10 @@ interface UserTypeSelectorProps {
   onUserTypeChange: (userType: "returning" | "new", email: string) => void;
 }
 
+// Suffix for the generated new-user buyer email. Override it to route test buyers at a mailbox you
+// control, or at whatever suffix your environment treats specially.
+const NEW_USER_EMAIL_TAIL = process.env.NEXT_PUBLIC_NEW_USER_EMAIL_TAIL ?? "@crossmint.com";
+
 function getSecureRandomString(length: number): string {
   const bytes = new Uint8Array(length);
   // Use the Web Crypto API for cryptographically secure randomness
@@ -20,7 +24,7 @@ export default function UserTypeSelector({ userType, onUserTypeChange }: UserTyp
     if (userType !== newUserType) {
       if (newUserType === "new") {
         const randomPart = getSecureRandomString(8);
-        const email = `demos+onramp-new-user-${randomPart}@crossmint.com`;
+        const email = `demos+onramp-new-user-${randomPart}${NEW_USER_EMAIL_TAIL}`;
         onUserTypeChange(newUserType, email);
       } else {
         onUserTypeChange(newUserType, RETURNING_USER_EMAIL);

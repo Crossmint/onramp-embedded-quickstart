@@ -8,10 +8,16 @@ export const CROSSMINT_CLIENT_API_KEY = (() => {
   return value;
 })();
 
+// Override to point the server-side order and user calls at another backend. The order and the
+// checkout iframe must share one environment, or the order's clientSecret fails auth in the iframe.
 export const CROSSMINT_BASE_URL =
-  CROSSMINT_ENV === "production"
-    ? "https://www.crossmint.com"
-    : "https://staging.crossmint.com";
+  process.env.NEXT_PUBLIC_CROSSMINT_BASE_URL ??
+  (CROSSMINT_ENV === "production" ? "https://www.crossmint.com" : "https://staging.crossmint.com");
+
+// Where the embedded checkout iframe is served from, separately from the API calls above. Set this
+// alone to run the iframe against a local checkout build while orders keep going to staging.
+export const CROSSMINT_IFRAME_BASE_URL =
+  process.env.NEXT_PUBLIC_CROSSMINT_IFRAME_BASE_URL ?? CROSSMINT_BASE_URL;
 
 // Demo constants
 

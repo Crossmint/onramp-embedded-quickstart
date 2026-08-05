@@ -74,6 +74,47 @@ pnpm dev
 bun dev
 ```
 
+## Owning the identity verification step
+
+By default checkout renders identity verification inside its own iframe. Pass
+`identityVerificationHandling="external"` and it renders nothing for that step, leaving you to
+mount the verification widget wherever your layout wants it.
+
+Run this branch's version with `NEXT_PUBLIC_KYC_MODE=merchant`, then pick "New user (KYC)".
+
+```tsx
+const { order } = useCrossmintCheckout();
+const credentials = getIdentityVerificationCredentials(order);
+
+<CrossmintEmbeddedCheckout orderId={orderId} identityVerificationHandling="external" payment={...} />
+{credentials != null && (
+  <CrossmintIdentityVerification credentials={credentials} onComplete={...} />
+)}
+```
+
+The credentials arrive on the order that checkout already broadcasts, so there is no extra event to
+subscribe to and no state to hold. Two things to know when you build on this:
+
+- Key your widget off the credentials, not the order object. Checkout polls the order every 3s and
+  re-broadcasts a fresh object each tick, so a `useEffect([order])` remounts the verification widget
+  mid-flow. Rendering straight from `getIdentityVerificationCredentials(order)` is safe, because the
+  widget derives its iframe `src` from the credential values.
+- Once verification goes to manual review, checkout stops polling and the buyer is told they will
+  hear by email. Your last order update for that buyer is the one reporting `manual-kyc`. Poll
+  `GET /orders/{orderId}` yourself with the `orderClientSecret` from `useCrossmintCheckout()` if you
+  need the outcome live.
+
+### Requirements
+
+This needs an unreleased version of `@crossmint/client-sdk-react-ui`, so it will not build against
+the `4.2.0` this repo pins. Link a local build of the SDK until the release ships. It also needs a
+Crossmint deployment that understands the flag: against one that does not, the query parameter is
+stripped, checkout renders its own verification step, and the buyer sees two widgets driving the
+same inquiry.
+
+Point the iframe at a local checkout build with `NEXT_PUBLIC_CROSSMINT_IFRAME_BASE_URL`, which is
+independent of `NEXT_PUBLIC_CROSSMINT_BASE_URL` so your orders can keep going to staging.
+
 ## Using in production
 1. Create production [server-side](https://docs.crossmint.com/introduction/platform/api-keys/server-side) and [client-side](https://docs.crossmint.com/introduction/platform/api-keys/client-side) API keys and set `NEXT_PUBLIC_CROSSMINT_ENV=production`.
 
