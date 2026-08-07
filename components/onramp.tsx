@@ -11,9 +11,12 @@ import {
 import OnrampDeposit from "@/components/onramp-deposit";
 import OnrampSuccess from "@/components/onramp-success";
 import { useCrossmintOnramp } from "@/lib/useCrossmintOnramp";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import HarnessPanel, { type HarnessEvent } from "@/components/harness-panel";
 import UserTypeSelector from "@/components/user-type-selector";
+import DemoSelector, { type DemoMode } from "@/components/demo-selector";
 import { Keypair } from "@solana/web3.js";
+import type { KycCredentials } from "@/lib/types";
 import {
   CROSSMINT_CLIENT_API_KEY,
   CROSSMINT_IFRAME_BASE_URL,
@@ -22,20 +25,21 @@ import {
   DEFAULT_AMOUNT,
 } from "@/lib/config";
 
-// "merchant" hands the identity verification step to this app instead of letting checkout
-// render it. See the "Owning the identity verification step" section of the README.
-const KYC_MODE: "default" | "merchant" =
-  (process.env.NEXT_PUBLIC_KYC_MODE as "default" | "merchant") ?? "default";
-
 function CheckoutWithListener({
   orderId,
   clientSecret,
   receiptEmail,
+  demoMode,
+  events,
+  onEvent,
   onCompleted,
 }: {
   orderId: string;
   clientSecret: string;
   receiptEmail: string;
+  demoMode: DemoMode;
+  events: HarnessEvent[];
+  onEvent: (source: string, text: string) => void;
   onCompleted: (txId?: string) => void;
 }) {
   const { order } = useCrossmintCheckout();
@@ -47,9 +51,12 @@ function CheckoutWithListener({
   // verification iframe derives its src from the credential values, so the fresh-but-equal object
   // each poll produces does not reload it.
   const credentials =
-    KYC_MODE === "merchant"
-      ? getIdentityVerificationCredentials(order)
-      : undefined;
+    demoMode === "merchant" ? getIdentityVerificationCredentials(order) : undefined;
+
+  const phase = order?.phase;
+  useEffect(() => {
+    if (phase != null) onEvent("checkout", `order phase: ${phase}`);
+  }, [phase, onEvent]);
 
   useEffect(() => {
     if (order?.phase === "completed") {
@@ -70,7 +77,7 @@ function CheckoutWithListener({
           fiat: { enabled: true },
           defaultMethod: "fiat",
         }}
-        {...(KYC_MODE === "merchant"
+        {...(demoMode === "merchant"
           ? { identityVerificationHandling: "external" as const }
           : {})}
       />
@@ -81,17 +88,36 @@ function CheckoutWithListener({
           </p>
           <CrossmintIdentityVerification
             credentials={credentials}
-            onReady={() => console.log("[onramp] identity verification ready")}
-            onComplete={({ status }) => console.log("[onramp] identity verification complete", status)}
-            onError={({ message }) => console.error("[onramp] identity verification error", message)}
+            onReady={() => {
+              onEvent("identity", "ready");
+              console.log("[harness] merchant KYC ready");
+            }}
+            onComplete={({ status }) => {
+              onEvent("identity", `completed status=${status}`);
+              console.log("[harness] merchant KYC complete", status);
+            }}
+            onCancel={() => onEvent("identity", "cancelled")}
+            onError={({ retriable, reason, message }) => {
+              onEvent("identity", `error reason=${reason} retriable=${retriable} ${message}`);
+              console.error("[harness] merchant KYC error", message);
+            }}
           />
         </div>
       )}
+      <HarnessPanel events={events} expectIdentity={demoMode === "merchant"} />
     </div>
   );
 }
 
 export default function Onramp() {
+  const [demoMode, setDemoMode] = useState<DemoMode>("checkout");
+  const [inquiryIdInput, setInquiryIdInput] = useState("");
+  const [mountedInquiryId, setMountedInquiryId] = useState<string | null>(null);
+  const [events, setEvents] = useState<HarnessEvent[]>([]);
+
+  const appendEvent = useCallback((source: string, text: string) => {
+    setEvents((prev) => [...prev, { time: new Date().toLocaleTimeString(), source, text }]);
+  }, []);
   const [userType, setUserType] = useState<"returning" | "new">("returning");
   const [receiptEmail, setReceiptEmail] = useState(RETURNING_USER_EMAIL);
   const [recipientWalletAddress, setRecipientWalletAddress] = useState(
@@ -102,11 +128,22 @@ export default function Onramp() {
   const [showSuccess, setShowSuccess] = useState(false);
   const [txId, setTxId] = useState<string | undefined>();
 
-  const { order, createOrder, orderId, clientSecret, resetOrder } =
+  const { order, createOrder, orderId, clientSecret, kycCredentials, resetOrder } =
     useCrossmintOnramp({
       email: receiptEmail,
       walletAddress: recipientWalletAddress,
     });
+
+  // Standalone has no clientSecret to wait on: an order exists, or an id was pasted, or neither.
+  const step2Active =
+    demoMode === "standalone"
+      ? orderId != null || mountedInquiryId != null
+      : orderId != null && clientSecret != null;
+
+  const standaloneCredentials: KycCredentials | null =
+    mountedInquiryId != null
+      ? { provider: "persona", inquiryId: mountedInquiryId }
+      : kycCredentials;
 
   return (
     <div className="flex items-center justify-center bg-gray-50 px-6 py-12 col-span-1 lg:col-span-3">
@@ -114,6 +151,20 @@ export default function Onramp() {
         <div className="bg-white rounded-3xl border shadow-lg overflow-hidden">
           <div className="p-6">
             <div className="flex flex-col">
+              <DemoSelector
+                demoMode={demoMode}
+                onChange={(mode) => {
+                  setDemoMode(mode);
+                  setShowSuccess(false);
+                  setTxId(undefined);
+                  setAmountUsd(DEFAULT_AMOUNT);
+                  setInquiryIdInput("");
+                  setMountedInquiryId(null);
+                  setEvents([]);
+                  resetOrder();
+                }}
+              />
+
               <UserTypeSelector
                 userType={userType}
                 onUserTypeChange={(newType, email) => {
@@ -133,18 +184,88 @@ export default function Onramp() {
               />
 
               {/* Step 1: Create order */}
-              {orderId == null && !showSuccess && (
+              {!step2Active && !showSuccess && (
                 <OnrampDeposit
                   amountUsd={amountUsd}
                   setAmountUsd={setAmountUsd}
                   order={order}
                   onContinue={() => createOrder(amountUsd)}
                   userType={userType}
-                />
+                >
+                  {demoMode === "standalone" && (
+                    <div className="mt-4 rounded-lg border border-dashed border-gray-300 p-3">
+                      <p className="text-xs text-gray-600 mb-2">
+                        Or mount an existing inquiry, skipping order creation. Use{" "}
+                        <code>./mint-inquiry.sh</code> to get one.
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          className="flex-1 border rounded-lg px-2 py-1 text-sm"
+                          placeholder="inq_..."
+                          value={inquiryIdInput}
+                          onChange={(e) => setInquiryIdInput(e.target.value.trim())}
+                        />
+                        <button
+                          type="button"
+                          className="bg-black text-white rounded-full px-4 py-1 text-sm disabled:opacity-50"
+                          disabled={inquiryIdInput === ""}
+                          onClick={() => setMountedInquiryId(inquiryIdInput)}
+                        >
+                          Mount
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </OnrampDeposit>
               )}
 
-              {/* Step 2: Pay for existing order via embedded checkout */}
-              {orderId && clientSecret && !showSuccess && (
+              {/* Step 2a: Standalone verification, no checkout on the page at all */}
+              {step2Active && !showSuccess && demoMode === "standalone" && (
+                <div className="max-w-[450px] w-full mx-auto">
+                  {standaloneCredentials != null ? (
+                    <CrossmintProvider
+                      apiKey={CROSSMINT_CLIENT_API_KEY}
+                      overrideBaseUrl={CROSSMINT_IFRAME_BASE_URL}
+                    >
+                      <CrossmintIdentityVerification
+                        credentials={standaloneCredentials}
+                        onReady={() => {
+                          appendEvent("identity", "ready");
+                          console.log("[harness] identity verification ready");
+                        }}
+                        onComplete={({ status }) => {
+                          appendEvent("identity", `completed status=${status}`);
+                          console.log("[harness] identity verification complete", status);
+                        }}
+                        onCancel={() => {
+                          appendEvent("identity", "cancelled");
+                          console.log("[harness] identity verification cancelled");
+                        }}
+                        onError={({ retriable, reason, message }) => {
+                          appendEvent(
+                            "identity",
+                            `error reason=${reason} retriable=${retriable} ${message}`
+                          );
+                          console.error("[harness] identity verification error", message);
+                        }}
+                      />
+                    </CrossmintProvider>
+                  ) : (
+                    <p className="text-sm text-gray-600 text-center">
+                      Order came back <code>{order.status}</code> with no{" "}
+                      <code>payment.preparation.kyc</code>, so there is nothing to verify. Pick
+                      &quot;New user (KYC)&quot; to get an order that needs verification.
+                    </p>
+                  )}
+                  <HarnessPanel
+                    events={events}
+                    expectIdentity={standaloneCredentials != null}
+                  />
+                </div>
+              )}
+
+              {/* Step 2b: Pay for existing order via embedded checkout */}
+              {step2Active && !showSuccess && demoMode !== "standalone" && orderId && clientSecret && (
                 <>
                   <div>
                     <p className="text-sm text-center">
@@ -161,6 +282,9 @@ export default function Onramp() {
                         orderId={orderId}
                         clientSecret={clientSecret}
                         receiptEmail={receiptEmail}
+                        demoMode={demoMode}
+                        events={events}
+                        onEvent={appendEvent}
                         onCompleted={(deliveryTxId) => {
                           if (deliveryTxId) setTxId(deliveryTxId);
                           setShowSuccess(true);

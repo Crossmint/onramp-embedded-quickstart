@@ -11,6 +11,14 @@ export type OnrampOrder = {
   effectiveAmount: string | null;
 };
 
+// Mirrors the SDK's IdentityVerificationCredentials. Declared locally because react-ui exports
+// the getIdentityVerificationCredentials value but not this type.
+export type KycCredentials = {
+  provider: "persona";
+  inquiryId: string;
+  sessionToken?: string;
+};
+
 // API Response Types
 
 export type CreateOrderResponse = {
@@ -19,6 +27,9 @@ export type CreateOrderResponse = {
     orderId: string;
     payment: {
       status: string;
+      preparation?: {
+        kyc?: KycCredentials;
+      };
     };
     lineItems: Array<{
       quote: {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import type { OnrampStatus, CreateOrderResponse } from "@/lib/types";
+import type { OnrampStatus, CreateOrderResponse, KycCredentials } from "@/lib/types";
 import { linkWallet, createCrossmintOrder } from "@/lib/actions";
 
 export function useCrossmintOnramp({
@@ -17,6 +17,7 @@ export function useCrossmintOnramp({
   const [totalUsd, setTotalUsd] = useState<string | null>(null);
   const [effectiveAmount, setEffectiveAmount] = useState<string | null>(null);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [kycCredentials, setKycCredentials] = useState<KycCredentials | null>(null);
 
   const createOrder = useCallback(
     async (amountUsd: string) => {
@@ -40,6 +41,7 @@ export function useCrossmintOnramp({
       const orderData = data as CreateOrderResponse;
       setOrderId(orderData.order.orderId);
       setClientSecret(orderData.clientSecret);
+      setKycCredentials(orderData.order.payment.preparation?.kyc ?? null);
 
       const total = orderData.order.quote.totalPrice.amount;
       const lineItem = orderData.order.lineItems[0];
@@ -59,12 +61,14 @@ export function useCrossmintOnramp({
     setTotalUsd(null);
     setEffectiveAmount(null);
     setClientSecret(null);
+    setKycCredentials(null);
   }, []);
 
   return {
     order: { status, error, totalUsd, effectiveAmount },
     orderId,
     clientSecret,
+    kycCredentials,
     createOrder,
     resetOrder,
   } as const;
