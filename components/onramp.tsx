@@ -104,7 +104,7 @@ function CheckoutWithListener({
           />
         </div>
       )}
-      <HarnessPanel events={events} expectIdentity={demoMode === "merchant"} />
+      <HarnessPanel events={events} expectIdentity={credentials != null} />
     </div>
   );
 }
