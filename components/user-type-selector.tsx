@@ -10,7 +10,9 @@ interface UserTypeSelectorProps {
 
 // Suffix for the generated new-user buyer email. Override it to route test buyers at a mailbox you
 // control, or at whatever suffix your environment treats specially.
-const NEW_USER_EMAIL_TAIL = process.env.NEXT_PUBLIC_NEW_USER_EMAIL_TAIL ?? "@crossmint.com";
+// `||` rather than `??`: a blank value in .env arrives as an empty string, which would generate a
+// buyer email with no domain and fail the wallet link.
+const NEW_USER_EMAIL_TAIL = process.env.NEXT_PUBLIC_NEW_USER_EMAIL_TAIL || "@crossmint.com";
 
 function getSecureRandomString(length: number): string {
   const bytes = new Uint8Array(length);

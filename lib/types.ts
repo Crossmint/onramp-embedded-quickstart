@@ -11,13 +11,11 @@ export type OnrampOrder = {
   effectiveAmount: string | null;
 };
 
-// Mirrors the SDK's IdentityVerificationCredentials. Declared locally because react-ui exports
-// the getIdentityVerificationCredentials value but not this type.
-export type KycCredentials = {
-  provider: "persona";
-  inquiryId: string;
-  sessionToken?: string;
-};
+// Derived rather than hand-copied: react-ui exports the helper but not its credentials type, and
+// deriving it keeps this correct when the SDK adds a provider or a field.
+import type { getIdentityVerificationCredentials } from "@crossmint/client-sdk-react-ui";
+
+export type KycCredentials = NonNullable<ReturnType<typeof getIdentityVerificationCredentials>>;
 
 // API Response Types
 
