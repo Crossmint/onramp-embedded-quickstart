@@ -1,6 +1,6 @@
 "use client";
 
-// LOCAL-ONLY HARNESS EDIT: picks which KYC demo the app runs, replacing NEXT_PUBLIC_KYC_MODE.
+// Picks which identity verification demo the app runs. See "Trying the three demos" in the README.
 import Tooltip from "@/components/tooltip";
 
 export type DemoMode = "checkout" | "merchant" | "standalone";

@@ -1,7 +1,8 @@
 "use client";
 
-// LOCAL-ONLY HARNESS EDIT: shows the event log and the iframe layout invariants that the
-// harness README otherwise checks by hand in devtools.
+// Debug panel for the demos: the verification event log plus the iframe layout invariants that
+// would otherwise have to be checked by hand in devtools. Not something to copy into a real
+// integration.
 import { useEffect, useState } from "react";
 
 export type HarnessEvent = { time: string; source: string; text: string };

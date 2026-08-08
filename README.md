@@ -80,7 +80,8 @@ By default checkout renders identity verification inside its own iframe. Pass
 `identityVerificationHandling="external"` and it renders nothing for that step, leaving you to
 mount the verification widget wherever your layout wants it.
 
-Run this branch's version with `NEXT_PUBLIC_KYC_MODE=merchant`, then pick "New user (KYC)".
+This branch ships three demos behind a picker at the top of the widget, so you can flip between
+them at runtime with no restart. See "Trying the three demos" below.
 
 ```tsx
 const { order } = useCrossmintCheckout();
@@ -104,16 +105,106 @@ subscribe to and no state to hold. Two things to know when you build on this:
   `GET /orders/{orderId}` yourself with the `orderClientSecret` from `useCrossmintCheckout()` if you
   need the outcome live.
 
-### Requirements
+## Trying the three demos
 
-This needs an unreleased version of `@crossmint/client-sdk-react-ui`, so it will not build against
-the `4.2.0` this repo pins. Link a local build of the SDK until the release ships. It also needs a
-Crossmint deployment that understands the flag: against one that does not, the query parameter is
-stripped, checkout renders its own verification step, and the buyer sees two widgets driving the
-same inquiry.
+| Picker pill | Renders | What it exercises |
+|---|---|---|
+| Checkout KYC | embedded checkout, no extra prop | checkout rendering the verification step itself |
+| Merchant KYC | checkout with `identityVerificationHandling="external"` plus this app's own slot | the merchant escape hatch above |
+| Standalone | `CrossmintIdentityVerification` alone, no checkout on the page | the hosted `/sdk/unstable/identity-verification` route |
 
-Point the iframe at a local checkout build with `NEXT_PUBLIC_CROSSMINT_IFRAME_BASE_URL`, which is
-independent of `NEXT_PUBLIC_CROSSMINT_BASE_URL` so your orders can keep going to staging.
+A debug panel under the widget shows the verification events and the iframe layout invariants
+(heights, whether the verification iframe is a sibling or nested, which flag is on the checkout
+`src`), so a passing run is visible without opening devtools.
+
+### Setup, in order
+
+**1. Nothing here works against the published SDK yet.** `@crossmint/client-sdk-react-ui@4.4.0` has
+`CrossmintIdentityVerification`, but `identityVerificationHandling` and
+`getIdentityVerificationCredentials` are both still on the open PR
+[crossmint-sdk#2005](https://github.com/Crossmint/crossmint-sdk/pull/2005), and the renamed route is
+on [#2011](https://github.com/Crossmint/crossmint-sdk/pull/2011). Build a local SDK with both:
+
+```bash
+cd <path-to>/crossmint-sdk
+git fetch origin main
+git switch -c kyc-demo-integration origin/main
+git merge --no-edit origin/angel/kyc-external-handling   # #2005
+git merge --no-edit origin/angel/eng4-337-route-path     # #2011
+pnpm turbo build --filter @crossmint/client-sdk-base \
+                 --filter @crossmint/client-sdk-window \
+                 --filter @crossmint/client-sdk-react-ui
+```
+
+Both merges were clean as of 2026-08-07. Then point this app at that build, using **your** path:
+
+```jsonc
+// package.json — do not commit this, the path is machine-specific
+"pnpm": {
+  "overrides": {
+    "@crossmint/client-sdk-react-ui": "link:<path-to>/crossmint-sdk/packages/client/ui/react-ui"
+  }
+}
+```
+
+```bash
+pnpm install
+```
+
+Rebuild those three SDK packages after any SDK change: this app consumes `dist` through the link, so
+a stale build fails silently in the browser rather than at compile time.
+
+**2. Point it at a Crossmint deployment that understands the flag.** Against one that does not, the
+query parameter is stripped, checkout renders its own verification step anyway, and the buyer sees
+two widgets driving the same inquiry. For a local crossbit-main:
+
+- Start it with `pnpm dev:nextjs` **from the repo root**, not `cd apps/crossmint-nextjs && pnpm dev`.
+  Only the root script runs `build:libs` and `scripts/fix-cjs-star-exports.js`; without them the
+  checkout iframe 500s server-side and shows up as a blank 0px iframe with nothing in the console.
+- Be on a branch that contains
+  [crossbit-main#28481](https://github.com/Paella-Labs/crossbit-main/pull/28481) (the route rename).
+  Check with `ls apps/crossmint-nextjs/src/app/sdk/unstable/`: if it says `kyc-verification` rather
+  than `identity-verification`, the Standalone and Merchant demos will request a path that 404s and
+  the iframe will sit at 0px with no `ready` event.
+
+`NEXT_PUBLIC_CROSSMINT_IFRAME_BASE_URL` points the iframe at a checkout build independently of
+`NEXT_PUBLIC_CROSSMINT_BASE_URL`, so orders can keep going to staging while the iframe is local or
+production.
+
+### Running them
+
+Pick a pill, click **"New user (KYC)"**, set the amount to **150**, then Continue.
+
+- `150` matters: at or below `$100` the light KYC path applies and no Persona step appears at all.
+- The buyer email tail decides whether Persona is real. Against a local crossbit-main, its MSW mock
+  returns an unrenderable `inq_mock_` id for every email except ones ending in
+  `+persona-on@paella.dev`. Set `NEXT_PUBLIC_NEW_USER_EMAIL_TAIL` to that. Staging and production
+  need no tail, every inquiry there is already real.
+- "Returning user" is hard-coded server-side to skip KYC, so it is only useful as the
+  no-verification control.
+- Be patient. On a cold local stack the first order takes 30 to 60 seconds and the Persona form can
+  take over a minute to paint. A panel read too early looks exactly like a failure.
+
+Standalone also accepts a pasted `inq_…`, which skips order creation entirely. That is how to check
+a deployed verification page without keys or a KYC-enabled project: the route takes only
+`credentials`, and Persona resolves template and environment from the inquiry itself, so a staging
+inquiry renders its sandbox form against production.
+
+What a pass looks like, all four confirmed on 2026-08-07:
+
+```
+Checkout KYC    checkout 660px  flag none      identity absent  events: order phase: payment
+Merchant KYC    checkout   0px  flag external  identity  660px  events: order phase: payment, identity ready
+Standalone      checkout absent flag absent    identity  660px  events: identity ready
+Pasted inquiry  same as Standalone, with the pasted id in the iframe src, and no order created
+```
+
+The phase reads `payment`, not `requires-kyc`. The order's payment *status* is `requires-kyc`, but
+the phase checkout broadcasts to the parent is `payment` and the verification step renders inside it,
+so a `payment` phase does not mean KYC was skipped.
+
+In Merchant KYC, `checkout 660px` instead of `0px` means the two same-origin iframes are receiving
+each other's `ui:height.changed` and the SDK build is missing the `WindowTransport` half of #2005.
 
 ## Using in production
 1. Create production [server-side](https://docs.crossmint.com/introduction/platform/api-keys/server-side) and [client-side](https://docs.crossmint.com/introduction/platform/api-keys/client-side) API keys and set `NEXT_PUBLIC_CROSSMINT_ENV=production`.
